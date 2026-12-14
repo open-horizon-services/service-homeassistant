@@ -12,7 +12,40 @@ This is an Open Horizon configuration to deploy a vanilla instance of the open-s
 
 **Optional utilities to install:**  With `brew` on macOS (you may need to install _that_ as well), `apt-get` on Ubuntu or Raspberry Pi OS, `yum` on Fedora, install `gcc`, `make`, `git`, `jq`, `curl`, `net-tools`.  Not all of those may exist on all platforms, and some may already be installed.  But reflexively installing those has proven helpful in having the right tools available when you need them.
 
-## Installation
+These are two different roles, on potentially two different machines. Publishing the service (below) is done from a **publisher machine** with hub credentials (`hzn` CLI and `HZN_EXCHANGE_USER_AUTH`); it does not need an edge node or a running agent. Deploying to a node is done on the **edge node** itself, which needs the agent installed but none of the publishing credentials. The sections below keep the two operations separate:
+
+* [Scenario 1: Publish the service definitions](#scenario-1-publish-the-service-definitions-publisher-machine) — publisher machine, no edge node involved
+* [Scenario 2: Deploy on an edge node](#scenario-2-deploy-on-an-edge-node) — edge node only, no publishing
+* [Scenario 3: Local test without a hub](#scenario-3-local-test-without-a-hub) — either machine, plain Docker only
+
+## Scenario 1: Publish the service definitions (publisher machine)
+
+On the publisher machine (any machine with the `hzn` CLI configured for your hub organization — it does **not** need access to the target edge node), clone this repo and enter the folder:
+
+  ``` shell
+  git clone https://github.com/open-horizon-services/service-homeassistant.git
+  cd service-homeassistant
+  ```
+
+Export your hub organization ID (for example `export HZN_ORG_ID=myorg`) and confirm your settings with `make check` — it prints the environment-variable values and the service definition with them filled in. There is no image to build or push for this service: the container image is the third-party `ghcr.io/home-assistant/home-assistant` image (`DOCKER_IMAGE_BASE`/`DOCKER_IMAGE_VERSION` in the Makefile), so publishing only uploads the service definition and policies to the hub.
+
+Publish the three definitions individually:
+
+``` shell
+make publish-service            # service definition (service.definition.json)
+make publish-service-policy     # service policy (service.policy.json)
+make publish-deployment-policy  # deployment policy (deployment.policy.json)
+```
+
+> **Note:** `make publish` runs all three publish targets above **plus** `agent-run` (registering a node) and `browse`. Only use the combined target when the publisher machine is also the edge node (the single-machine case in Scenario 2). If the roles are separate, run the three publish targets here and the registration on the edge node in Scenario 2.
+
+Once published, anyone with an edge node in your organization can deploy the service by following Scenario 2 — no further publisher action is needed.
+
+## Scenario 2: Deploy on an edge node
+
+This scenario is performed on the target edge node. It assumes the service definitions have already been published to the hub (Scenario 1, by whoever administers your organization); the edge node does not need publishing credentials.
+
+### Prepare the edge node
 
 Clone the `service-homeassistant` GitHub repo from a terminal prompt on the edge node and enter the folder where the artifacts were copied.
 
@@ -55,11 +88,19 @@ export HZN_FSS_CSSURL=http://<mgmt-hub-ip>:9443/
 curl -sSL https://github.com/open-horizon/anax/releases/latest/download/agent-install.sh | bash -s -- -i anax: -k css: -c css: -p IBM/pattern-ibm.helloworld -w '*' -T 120
 ```
 
-## Usage
+Register the edge node so it forms an agreement for the published service:
+
+``` shell
+make agent-run    # hzn register --policy=node.policy.json, then watches agreements
+```
+
+When the agreement appears in the watch output, exit it with Control-C and open Home Assistant by entering `make browse` or visiting [http://localhost:8123/](http://localhost:8123/) in a web browser. (On a single machine that is both publisher and edge node, `make publish` runs Scenario 1 and this registration together.)
+
+## Scenario 3: Local test without a hub
 
 To manually run Home Assistant locally as a test, enter `make`.  This will open a browser window, but it may do so before Home Assistant is completely ready.  If you get a blank web page, wait about 10 seconds or so and reload the page.  Running `make attach` will connect you to a prompt running inside the container, and you can end that session by entering `exit`.  When you are done, run `make stop` in the terminal to end the test.
 
-To create [the service definition](https://github.com/open-horizon/examples/blob/master/edge/services/helloworld/CreateService.md#build-publish-your-hw), publish it to the hub, and then form an agreement to download and run Home Assistant, enter `make publish`.  When installation is complete and an agreement has been formed, exit the watch command with Control-C.  You may then open a browser pointing to Home Assistant by entering `make browse` or visiting [http://localhost:8123/](http://localhost:8123/) in a web browser.
+This local test publishes nothing and registers no node — it only runs the container with plain Docker (`make run`, via the `init run browse` default target). To deploy through a hub instead, publish the definitions from a publisher machine (Scenario 1) and register the edge node (Scenario 2). The service definition's only user input is `MY_TIME_ZONE` (default `America/New_York` in `service.definition.json`); for the local test it comes from the `MY_TIME_ZONE` make variable, and it can be overridden through your deployment/node policies when deploying via the hub.
 
 ## Advanced details
 
